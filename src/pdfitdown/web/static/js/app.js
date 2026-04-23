@@ -644,8 +644,8 @@
                 }
             };
             
-            await poll();
             this.state.statusPolling = setInterval(() => poll(), 1000);
+            await poll();
         },
 
         stopStatusPolling() {
@@ -1101,8 +1101,8 @@
                 }
             };
             
-            await poll();
             this.state.statusPolling = setInterval(() => poll(), 1000);
+            await poll();
         },
 
         stopStatusPolling() {
@@ -1535,8 +1535,8 @@
                 }
             };
             
-            await poll();
             this.state.statusPolling = setInterval(() => poll(), 1000);
+            await poll();
         },
 
         stopStatusPolling() {
@@ -1861,8 +1861,8 @@
                 }
             };
             
-            await poll();
             this.state.statusPolling = setInterval(() => poll(), 1000);
+            await poll();
         },
 
         stopStatusPolling() {
