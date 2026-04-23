@@ -445,8 +445,8 @@ def create_app() -> FastAPI:
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
         
-        if len(task.files) != 1:
-            raise HTTPException(status_code=400, detail="Compress requires exactly 1 PDF file")
+        if len(task.files) < 1:
+            raise HTTPException(status_code=400, detail="Compress requires at least 1 PDF file")
         
         if task.status == TaskStatus.PROCESSING:
             raise HTTPException(status_code=400, detail="Task is already processing")

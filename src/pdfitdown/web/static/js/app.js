@@ -1667,8 +1667,7 @@
         state: {
             taskId: null,
             lastTaskId: null,
-            file: null,
-            pdfInfo: null,
+            files: [],
             isCompressing: false,
             statusPolling: null,
             compressLevel: 'medium'
@@ -1687,9 +1686,10 @@
                 fileInput: document.getElementById('compressFileInput'),
                 selectFilesBtn: document.getElementById('compressSelectFilesBtn'),
                 optionsSection: document.getElementById('compressOptionsSection'),
-                fileName: document.getElementById('compressFileName'),
-                fileSize: document.getElementById('compressFileSize'),
-                pageCount: document.getElementById('compressPageCount'),
+                fileListSection: document.getElementById('compressFileListSection'),
+                fileList: document.getElementById('compressFileList'),
+                fileCount: document.getElementById('compressFileCount'),
+                clearBtn: document.getElementById('compressClearBtn'),
                 levelRadios: document.querySelectorAll('input[name="compressLevel"]'),
                 startBtn: document.getElementById('compressStartBtn'),
                 progressSection: document.getElementById('compressProgressSection'),
@@ -1698,6 +1698,7 @@
                 progressStatus: document.getElementById('compressProgressStatus'),
                 resultsSection: document.getElementById('compressResultsSection'),
                 resultsList: document.getElementById('compressResultsList'),
+                downloadAllBtn: document.getElementById('compressDownloadAllBtn'),
                 newTaskBtn: document.getElementById('compressNewTaskBtn')
             };
         },
@@ -1725,14 +1726,17 @@
                     const files = Array.from(e.dataTransfer.files).filter(file => 
                         file.name.toLowerCase().endsWith('.pdf')
                     );
-                    if (files.length > 0) this.handleFile(files[0]);
+                    if (files.length > 0) this.handleFiles(files);
                 });
             }
             if (el.fileInput) {
                 el.fileInput.addEventListener('change', (e) => {
                     const files = Array.from(e.target.files);
-                    if (files.length > 0) this.handleFile(files[0]);
+                    if (files.length > 0) this.handleFiles(files);
                 });
+            }
+            if (el.clearBtn) {
+                el.clearBtn.addEventListener('click', () => this.clearFiles());
             }
             if (el.levelRadios) {
                 el.levelRadios.forEach(radio => {
@@ -1751,13 +1755,25 @@
             if (el.startBtn) {
                 el.startBtn.addEventListener('click', () => this.startCompress());
             }
+            if (el.downloadAllBtn) {
+                el.downloadAllBtn.addEventListener('click', () => {
+                    const taskId = this.state.lastTaskId || this.state.taskId;
+                    if (taskId) App.downloadZip(taskId);
+                });
+            }
             if (el.newTaskBtn) {
                 el.newTaskBtn.addEventListener('click', () => this.resetForNewTask());
             }
         },
 
-        handleFile: async function(file) {
-            if (!file.name.toLowerCase().endsWith('.pdf')) {
+        handleFiles: async function(selectedFiles) {
+            if (selectedFiles.length === 0) return;
+            
+            const pdfFiles = selectedFiles.filter(file => 
+                file.name.toLowerCase().endsWith('.pdf')
+            );
+            
+            if (pdfFiles.length === 0) {
                 App.showToast('只支持PDF文件', 'warning');
                 return;
             }
@@ -1768,47 +1784,108 @@
                 this.state.taskId = taskId;
             }
 
-            this.state.file = {
-                original_name: file.name,
-                file_size: file.size,
-                status: 'uploading'
-            };
+            const el = this.elements;
+            if (el.optionsSection) el.optionsSection.style.display = 'block';
+            if (el.fileListSection) el.fileListSection.style.display = 'block';
 
-            try {
-                const uploadResult = await App.uploadFile(this.state.taskId, file);
-                if (uploadResult) {
-                    this.state.file.id = uploadResult.file_id;
-                    this.state.file.status = 'uploaded';
-                    
-                    const pdfInfo = await App.getPdfInfo(this.state.taskId);
-                    if (pdfInfo) {
-                        this.state.pdfInfo = pdfInfo;
-                        this.updatePdfInfo();
+            let successCount = 0;
+            for (const file of pdfFiles) {
+                const fileData = {
+                    original_name: file.name,
+                    file_size: file.size,
+                    status: 'uploading'
+                };
+                this.state.files.push(fileData);
+                this.renderFileList();
+
+                try {
+                    const uploadResult = await App.uploadFile(this.state.taskId, file);
+                    if (uploadResult) {
+                        fileData.id = uploadResult.file_id;
+                        fileData.status = 'uploaded';
+                        successCount++;
+                    } else {
+                        fileData.status = 'failed';
                     }
-                    
-                    const el = this.elements;
-                    if (el.optionsSection) el.optionsSection.style.display = 'block';
-                    App.showToast('PDF文件上传成功', 'success');
+                } catch (error) {
+                    fileData.status = 'failed';
+                    console.error('Upload failed:', error);
                 }
-            } catch (error) {
-                this.state.file.status = 'failed';
-                App.showToast(`上传失败: ${error.message}`, 'error');
+                
+                this.renderFileList();
+            }
+
+            if (successCount > 0) {
+                App.showToast(`成功上传 ${successCount} 个PDF文件`, 'success');
+            }
+            
+            if (el.fileCount) {
+                el.fileCount.textContent = this.state.files.length;
             }
         },
 
-        updatePdfInfo: function() {
+        renderFileList: function() {
             const el = this.elements;
-            const info = this.state.pdfInfo;
-            if (!info) return;
+            if (!el.fileList) return;
+            
+            el.fileList.innerHTML = '';
+            
+            this.state.files.forEach((file, index) => {
+                const fileItem = document.createElement('div');
+                fileItem.className = 'file-item';
+                
+                const statusIcons = {
+                    uploading: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="16 12 10 18 4 12"/></svg>',
+                    uploaded: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="9 12 11 14 15 10"/></svg>',
+                    failed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>'
+                };
+                
+                const statusClasses = {
+                    uploading: 'pending',
+                    uploaded: 'success',
+                    failed: 'failed'
+                };
+                
+                fileItem.innerHTML = `
+                    <div class="file-icon ${statusClasses[file.status] || 'pending'}">
+                        ${App.getFileIcon(file.original_name)}
+                    </div>
+                    <div class="file-info">
+                        <div class="file-name">${App.escapeHtml(file.original_name)}</div>
+                        <div class="file-size">${App.formatFileSize(file.file_size || 0)}</div>
+                    </div>
+                    <div class="file-status ${statusClasses[file.status] || 'pending'}">
+                        ${file.status === 'uploading' ? '上传中...' : 
+                          file.status === 'uploaded' ? '已上传' : '上传失败'}
+                    </div>
+                `;
+                
+                el.fileList.appendChild(fileItem);
+            });
+        },
 
-            if (el.fileName) el.fileName.textContent = info.filename || '-';
-            if (el.fileSize) el.fileSize.textContent = App.formatFileSize(info.file_size || info.size || 0);
-            if (el.pageCount) el.pageCount.textContent = info.page_count || '-';
+        clearFiles: function() {
+            this.state.files = [];
+            this.state.taskId = null;
+            
+            const el = this.elements;
+            if (el.fileListSection) el.fileListSection.style.display = 'none';
+            if (el.optionsSection) el.optionsSection.style.display = 'none';
+            if (el.fileList) el.fileList.innerHTML = '';
+            if (el.fileInput) el.fileInput.value = '';
+            
+            App.showToast('已清空文件列表', 'info');
         },
 
         startCompress: async function() {
-            if (!this.state.pdfInfo) {
+            if (this.state.files.length === 0) {
                 App.showToast('请先上传PDF文件', 'warning');
+                return;
+            }
+
+            const uploadedFiles = this.state.files.filter(f => f.status === 'uploaded');
+            if (uploadedFiles.length === 0) {
+                App.showToast('没有成功上传的文件', 'warning');
                 return;
             }
 
@@ -1821,6 +1898,7 @@
             const el = this.elements;
             if (el.startBtn) el.startBtn.disabled = true;
 
+            if (el.fileListSection) el.fileListSection.style.display = 'none';
             if (el.optionsSection) el.optionsSection.style.display = 'none';
             if (el.progressSection) el.progressSection.style.display = 'block';
 
@@ -1853,7 +1931,7 @@
                 if (statusData) {
                     this.updateProgress(statusData);
                     
-                    if (['completed', 'failed'].includes(statusData.status)) {
+                    if (['completed', 'partial_failed', 'failed'].includes(statusData.status)) {
                         this.stopStatusPolling();
                         this.state.isCompressing = false;
                         this.showResults(statusData);
@@ -1882,6 +1960,7 @@
                 pending: '准备中...',
                 processing: '压缩中...',
                 completed: '压缩完成',
+                partial_failed: '部分失败',
                 failed: '压缩失败'
             };
             if (el.progressStatus) el.progressStatus.textContent = statusTexts[statusData.status] || '处理中...';
@@ -1889,16 +1968,29 @@
 
         showResults(statusData) {
             this.state.lastTaskId = statusData.task_id || this.state.taskId;
+            this.state.taskId = null;
+            this.state.files = [];
+            this.state.isCompressing = false;
+            
             const el = this.elements;
             
             if (el.progressSection) el.progressSection.style.display = 'none';
             if (el.resultsSection) el.resultsSection.style.display = 'block';
             if (el.startBtn) el.startBtn.disabled = false;
             
+            if (el.fileListSection) el.fileListSection.style.display = 'none';
+            if (el.optionsSection) el.optionsSection.style.display = 'none';
+            if (el.fileList) el.fileList.innerHTML = '';
+            
             this.renderResults(statusData);
             
+            const hasSuccess = (statusData.outputs || []).length > 0;
+            if (el.downloadAllBtn) el.downloadAllBtn.style.display = hasSuccess ? 'inline-flex' : 'none';
+            
             if (statusData.status === 'completed') {
-                App.showToast('PDF压缩完成！', 'success');
+                App.showToast(`PDF压缩完成！共 ${statusData.outputs?.length || 0} 个文件`, 'success');
+            } else if (statusData.status === 'partial_failed') {
+                App.showToast('部分文件压缩失败', 'warning');
             } else {
                 App.showToast('压缩失败', 'error');
             }
@@ -1912,11 +2004,6 @@
             el.resultsList.innerHTML = '';
             
             const outputs = statusData.outputs || [];
-            var originalSize = 0;
-            if (this.state.pdfInfo) {
-                originalSize = this.state.pdfInfo.file_size || this.state.pdfInfo.size || 0;
-            }
-            originalSize = originalSize || 0;
             
             outputs.forEach((output) => {
                 const resultItem = document.createElement('div');
@@ -1925,7 +2012,9 @@
                 const successIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="16 8 10 14 8 12"/></svg>';
                 
                 const compressedSize = output.file_size || output.size || 0;
+                const originalSize = output.original_size || 0;
                 const savedPercent = originalSize > 0 ? Math.round((1 - compressedSize / originalSize) * 100) : 0;
+                const displayName = output.original_name || output.filename;
                 
                 let actionsHtml = '';
                 if (currentTaskId) {
@@ -1948,16 +2037,23 @@
                     `;
                 }
                 
+                let messageHtml = '';
+                if (originalSize > 0) {
+                    messageHtml = `
+                        原大小: ${App.formatFileSize(originalSize)} → 压缩后: ${App.formatFileSize(compressedSize)}
+                        ${savedPercent > 0 ? `<span style="color: #10b981; font-weight: bold; margin-left: 8px;">节省 ${savedPercent}%</span>` : ''}
+                    `;
+                } else {
+                    messageHtml = `压缩后: ${App.formatFileSize(compressedSize)}`;
+                }
+                
                 resultItem.innerHTML = `
                     <div class="result-icon success">
                         ${successIcon}
                     </div>
                     <div class="result-info">
-                        <div class="result-name">${App.escapeHtml(output.filename)}</div>
-                        <div class="result-message">
-                            原大小: ${App.formatFileSize(originalSize)} → 压缩后: ${App.formatFileSize(compressedSize)}
-                            ${savedPercent > 0 ? `<span style="color: #10b981; font-weight: bold; margin-left: 8px;">节省 ${savedPercent}%</span>` : ''}
-                        </div>
+                        <div class="result-name">${App.escapeHtml(displayName)}</div>
+                        <div class="result-message">${messageHtml}</div>
                     </div>
                     <div class="result-actions">${actionsHtml}</div>
                 `;
@@ -1970,8 +2066,7 @@
             this.state = {
                 taskId: null,
                 lastTaskId: null,
-                file: null,
-                pdfInfo: null,
+                files: [],
                 isCompressing: false,
                 statusPolling: null,
                 compressLevel: 'medium'
@@ -1979,10 +2074,13 @@
             
             const el = this.elements;
             if (el.optionsSection) el.optionsSection.style.display = 'none';
+            if (el.fileListSection) el.fileListSection.style.display = 'none';
             if (el.progressSection) el.progressSection.style.display = 'none';
             if (el.resultsSection) el.resultsSection.style.display = 'none';
             if (el.fileInput) el.fileInput.value = '';
             if (el.startBtn) el.startBtn.disabled = false;
+            if (el.fileList) el.fileList.innerHTML = '';
+            if (el.resultsList) el.resultsList.innerHTML = '';
             
             App.showToast('可以开始新任务了', 'info');
         }

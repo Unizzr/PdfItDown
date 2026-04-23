@@ -144,6 +144,8 @@ class OutputFile(BaseModel):
     filename: str
     file_size: int
     output_path: Optional[str] = None
+    original_name: Optional[str] = None
+    original_size: Optional[int] = None
     created_at: datetime = Field(default_factory=datetime.now)
 
     @property

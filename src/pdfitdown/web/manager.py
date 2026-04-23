@@ -539,8 +539,8 @@ class FeatureManager:
         if not task:
             raise ValueError(f"Task not found: {task_id}")
         
-        if len(task.files) != 1:
-            raise ValueError("Compress requires exactly 1 PDF file")
+        if len(task.files) < 1:
+            raise ValueError("Compress requires at least 1 PDF file")
         
         task.status = TaskStatus.PROCESSING
         task.progress = 0.0
@@ -549,43 +549,67 @@ class FeatureManager:
         task_output_dir.mkdir(parents=True, exist_ok=True)
         
         loop = asyncio.get_event_loop()
+        total_files = len(task.files)
+        success_count = 0
+        failed_count = 0
         
         try:
-            file = task.files[0]
-            upload_path = getattr(file, '_upload_path', None)
-            if not upload_path or not os.path.exists(upload_path):
-                raise FileNotFoundError(f"Uploaded file not found: {file.id}")
+            for index, file in enumerate(task.files):
+                try:
+                    upload_path = getattr(file, '_upload_path', None)
+                    if not upload_path or not os.path.exists(upload_path):
+                        logger.error(f"Uploaded file not found: {file.id}")
+                        failed_count += 1
+                        continue
+                    
+                    task.progress = (index / total_files) * 80 + 10
+                    
+                    original_size = os.path.getsize(upload_path)
+                    
+                    output_filename = f"compressed_{Path(file.original_name).stem}_{index + 1}.pdf"
+                    output_path = str(task_output_dir / output_filename)
+                    
+                    result = await loop.run_in_executor(
+                        self.executor,
+                        lambda up=upload_path, op=output_path, lvl=level: pdf_processor.compress_pdf(up, op, lvl)
+                    )
+                    
+                    if result and os.path.exists(result):
+                        compressed_size = os.path.getsize(result)
+                        
+                        output_file = OutputFile(
+                            filename=output_filename,
+                            file_size=compressed_size,
+                            output_path=result,
+                            original_name=file.original_name,
+                            original_size=original_size
+                        )
+                        task.output_files.append(output_file)
+                        success_count += 1
+                        
+                        reduction = (1 - compressed_size / original_size) * 100 if original_size > 0 else 0
+                        logger.info(f"Compression completed for {file.original_name}: {original_size} -> {compressed_size} bytes ({reduction:.1f}% reduction)")
+                    else:
+                        logger.error(f"Compression failed for {file.original_name}: output file not created")
+                        failed_count += 1
+                    
+                except Exception as e:
+                    logger.error(f"Compression failed for {file.original_name}: {e}")
+                    failed_count += 1
             
-            task.progress = 10.0
+            task.progress = 100.0
             
-            original_size = os.path.getsize(upload_path)
-            
-            output_filename = f"compressed_{Path(file.original_name).stem}.pdf"
-            output_path = str(task_output_dir / output_filename)
-            
-            result = await loop.run_in_executor(
-                self.executor,
-                lambda: pdf_processor.compress_pdf(upload_path, output_path, level)
-            )
-            
-            task.progress = 80.0
-            
-            if result and os.path.exists(result):
-                compressed_size = os.path.getsize(result)
-                
-                output_file = OutputFile(
-                    filename=output_filename,
-                    file_size=compressed_size,
-                    output_path=result
-                )
-                task.output_files.append(output_file)
-                task.status = TaskStatus.COMPLETED
-                task.progress = 100.0
-                
-                reduction = (1 - compressed_size / original_size) * 100 if original_size > 0 else 0
-                logger.info(f"Compression completed: {original_size} -> {compressed_size} bytes ({reduction:.1f}% reduction)")
+            if success_count > 0:
+                if failed_count > 0:
+                    task.status = TaskStatus.PARTIAL_FAILED
+                    task.error_message = f"{success_count} files compressed successfully, {failed_count} files failed"
+                else:
+                    task.status = TaskStatus.COMPLETED
+                logger.info(f"Compression task completed: {success_count} success, {failed_count} failed")
             else:
-                raise Exception("Compression failed: output file not created")
+                task.status = TaskStatus.FAILED
+                task.error_message = "All files failed to compress"
+                logger.error("Compression task failed: all files failed")
         
         except Exception as e:
             task.status = TaskStatus.FAILED
